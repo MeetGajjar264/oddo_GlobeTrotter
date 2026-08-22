@@ -1,24 +1,8 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma.js';
+import { getCallerRole } from '../lib/authUtils.js';
 
 const router = Router();
-
-// ──────────────────────────────────────────────
-// Helper: get the caller's role for a trip
-// ──────────────────────────────────────────────
-async function getCallerRole(tripId, userId) {
-  const trip = await prisma.trip.findUnique({
-    where: { id: tripId },
-    select: { ownerId: true },
-  });
-  if (!trip) return null;
-  if (trip.ownerId === userId) return 'OWNER';
-
-  const member = await prisma.tripMember.findUnique({
-    where: { tripId_userId: { tripId, userId } },
-  });
-  return member ? member.role : null;
-}
 
 /**
  * @swagger
@@ -642,6 +626,304 @@ router.delete('/:tripId/members/:userId', async (req, res) => {
     return res.status(204).send();
   } catch (err) {
     console.error('Remove member error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ══════════════════════════════════════════════
+// TRIP STOPS
+// ══════════════════════════════════════════════
+
+/**
+ * @swagger
+ * /trips/{tripId}/stops:
+ *   post:
+ *     summary: Add a stop to a trip (OWNER or EDITOR only)
+ *     tags: [Stops]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [cityId, position, arrivalDate, departureDate]
+ *             properties:
+ *               cityId:
+ *                 type: string
+ *                 format: uuid
+ *               position:
+ *                 type: integer
+ *               arrivalDate:
+ *                 type: string
+ *                 format: date-time
+ *               departureDate:
+ *                 type: string
+ *                 format: date-time
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Stop added
+ *       400:
+ *         description: Missing fields
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Insufficient permissions
+ *       404:
+ *         description: Trip not found
+ *       409:
+ *         description: Position already taken on that trip
+ */
+router.post('/:tripId/stops', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+    const { cityId, position, arrivalDate, departureDate, notes } = req.body;
+
+    if (!cityId || position === undefined || !arrivalDate || !departureDate) {
+      return res.status(400).json({ error: 'cityId, position, arrivalDate, and departureDate are required' });
+    }
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (callerRole === 'VIEWER') {
+      return res.status(403).json({ error: 'Only owners and editors can add stops' });
+    }
+
+    // Check unique (tripId, position)
+    const existing = await prisma.tripStop.findUnique({
+      where: { tripId_position: { tripId, position } },
+    });
+    if (existing) {
+      return res.status(409).json({ error: 'Position already taken on this trip' });
+    }
+
+    const stop = await prisma.tripStop.create({
+      data: {
+        tripId,
+        cityId,
+        position,
+        arrivalDate: new Date(arrivalDate),
+        departureDate: new Date(departureDate),
+        notes,
+      },
+      include: {
+        city: true,
+      },
+    });
+
+    return res.status(201).json({ stop });
+  } catch (err) {
+    console.error('Add stop error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/stops:
+ *   get:
+ *     summary: List all stops for a trip
+ *     tags: [Stops]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Array of stops
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: Trip not found or not a member
+ */
+router.get('/:tripId/stops', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    const stops = await prisma.tripStop.findMany({
+      where: { tripId },
+      orderBy: { position: 'asc' },
+      include: {
+        city: true,
+      },
+    });
+
+    return res.json({ stops });
+  } catch (err) {
+    console.error('List stops error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ══════════════════════════════════════════════
+// TRAVEL SEGMENTS
+// ══════════════════════════════════════════════
+
+/**
+ * @swagger
+ * /trips/{tripId}/segments:
+ *   post:
+ *     summary: Add a travel segment between stops (OWNER or EDITOR only)
+ *     tags: [TravelSegments]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [fromStopId, toStopId]
+ *             properties:
+ *               fromStopId:
+ *                 type: string
+ *                 format: uuid
+ *               toStopId:
+ *                 type: string
+ *                 format: uuid
+ *               transportType:
+ *                 type: string
+ *                 enum: [FLIGHT, TRAIN, BUS, CAR, FERRY, OTHER]
+ *               departureAt:
+ *                 type: string
+ *                 format: date-time
+ *               arrivalAt:
+ *                 type: string
+ *                 format: date-time
+ *               estimatedCost:
+ *                 type: number
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Segment added
+ *       400:
+ *         description: Missing fields or invalid stops
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Insufficient permissions
+ *       404:
+ *         description: Trip not found
+ */
+router.post('/:tripId/segments', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+    const { fromStopId, toStopId, transportType, departureAt, arrivalAt, estimatedCost, notes } = req.body;
+
+    if (!fromStopId || !toStopId) {
+      return res.status(400).json({ error: 'fromStopId and toStopId are required' });
+    }
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (callerRole === 'VIEWER') {
+      return res.status(403).json({ error: 'Only owners and editors can add segments' });
+    }
+
+    // Verify stops belong to this trip
+    const fromStop = await prisma.tripStop.findUnique({ where: { id: fromStopId } });
+    const toStop = await prisma.tripStop.findUnique({ where: { id: toStopId } });
+    
+    if (!fromStop || fromStop.tripId !== tripId || !toStop || toStop.tripId !== tripId) {
+      return res.status(400).json({ error: 'Both stops must belong to the specified trip' });
+    }
+
+    const segment = await prisma.travelSegment.create({
+      data: {
+        tripId,
+        fromStopId,
+        toStopId,
+        transportType,
+        departureAt: departureAt ? new Date(departureAt) : null,
+        arrivalAt: arrivalAt ? new Date(arrivalAt) : null,
+        estimatedCost,
+        notes,
+      },
+    });
+
+    return res.status(201).json({ segment });
+  } catch (err) {
+    console.error('Add segment error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/segments:
+ *   get:
+ *     summary: List all segments for a trip
+ *     tags: [TravelSegments]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Array of segments
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: Trip not found or not a member
+ */
+router.get('/:tripId/segments', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    const segments = await prisma.travelSegment.findMany({
+      where: { tripId },
+      orderBy: { departureAt: 'asc' },
+      include: {
+        fromStop: { include: { city: true } },
+        toStop: { include: { city: true } },
+      },
+    });
+
+    return res.json({ segments });
+  } catch (err) {
+    console.error('List segments error:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
 });

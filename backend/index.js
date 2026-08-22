@@ -9,6 +9,8 @@ import userRoutes from './src/routes/user.js';
 import tripRoutes from './src/routes/trip.js';
 import cityRoutes from './src/routes/city.js';
 import activityRoutes from './src/routes/activity.js';
+import stopRoutes from './src/routes/stop.js';
+import segmentRoutes from './src/routes/segment.js';
 import authMiddleware from './src/middleware/authMiddleware.js';
 
 const app = express();
@@ -34,6 +36,8 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', authMiddleware, userRoutes);
 app.use('/api/trips', authMiddleware, tripRoutes);
+app.use('/api/stops', authMiddleware, stopRoutes);
+app.use('/api/segments', authMiddleware, segmentRoutes);
 app.use('/api/cities', cityRoutes);
 app.use('/api/activities', activityRoutes);
 
