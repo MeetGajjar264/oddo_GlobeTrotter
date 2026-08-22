@@ -162,4 +162,107 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /stops/{stopId}/itinerary-activities:
+ *   post:
+ *     summary: Add an activity to a trip stop
+ *     tags: [ItineraryActivities]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: stopId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [activityId]
+ *             properties:
+ *               activityId:
+ *                 type: string
+ *                 format: uuid
+ *               scheduledDate:
+ *                 type: string
+ *                 format: date-time
+ *               startTime:
+ *                 type: string
+ *                 format: time
+ *               endTime:
+ *                 type: string
+ *                 format: time
+ *               position:
+ *                 type: integer
+ *               estimatedCost:
+ *                 type: number
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Activity added to itinerary
+ *       400:
+ *         description: Missing fields
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Insufficient permissions
+ *       404:
+ *         description: Stop not found
+ */
+router.post('/:stopId/itinerary-activities', async (req, res) => {
+  try {
+    const { stopId } = req.params;
+    const { activityId, scheduledDate, startTime, endTime, position, estimatedCost, notes } = req.body;
+
+    if (!activityId) {
+      return res.status(400).json({ error: 'activityId is required' });
+    }
+
+    const stop = await prisma.tripStop.findUnique({
+      where: { id: stopId }
+    });
+    if (!stop) {
+      return res.status(404).json({ error: 'Stop not found' });
+    }
+
+    const callerRole = await getCallerRole(stop.tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (callerRole === 'VIEWER') {
+      return res.status(403).json({ error: 'Only owners and editors can add activities' });
+    }
+
+    const itineraryActivity = await prisma.itineraryActivity.create({
+      data: {
+        tripId: stop.tripId,
+        stopId,
+        activityId,
+        scheduledDate: scheduledDate ? new Date(scheduledDate) : null,
+        startTime: startTime ? new Date(startTime) : null, // Assuming full date-time strings or handled by client
+        endTime: endTime ? new Date(endTime) : null,
+        position: position || 0,
+        estimatedCost,
+        notes
+      },
+      include: {
+        activity: {
+          select: { name: true, category: true, imageUrl: true }
+        }
+      }
+    });
+
+    return res.status(201).json({ itineraryActivity });
+  } catch (err) {
+    console.error('Add itinerary activity error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 export default router;

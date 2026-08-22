@@ -11,6 +11,8 @@ import cityRoutes from './src/routes/city.js';
 import activityRoutes from './src/routes/activity.js';
 import stopRoutes from './src/routes/stop.js';
 import segmentRoutes from './src/routes/segment.js';
+import itineraryActivityRoutes from './src/routes/itineraryActivity.js';
+import expenseRoutes from './src/routes/expense.js';
 import authMiddleware from './src/middleware/authMiddleware.js';
 
 const app = express();
@@ -38,6 +40,8 @@ app.use('/api/users', authMiddleware, userRoutes);
 app.use('/api/trips', authMiddleware, tripRoutes);
 app.use('/api/stops', authMiddleware, stopRoutes);
 app.use('/api/segments', authMiddleware, segmentRoutes);
+app.use('/api/itinerary-activities', authMiddleware, itineraryActivityRoutes);
+app.use('/api/expenses', authMiddleware, expenseRoutes);
 app.use('/api/cities', cityRoutes);
 app.use('/api/activities', activityRoutes);
 

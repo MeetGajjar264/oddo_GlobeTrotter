@@ -928,4 +928,321 @@ router.get('/:tripId/segments', async (req, res) => {
   }
 });
 
+// ══════════════════════════════════════════════
+// ITINERARY (Read-only aggregate)
+// ══════════════════════════════════════════════
+
+/**
+ * @swagger
+ * /trips/{tripId}/itinerary:
+ *   get:
+ *     summary: Get the full itinerary (stops and activities) for a trip
+ *     tags: [Trips, ItineraryActivities]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Full itinerary object
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: Trip not found or not a member
+ */
+router.get('/:tripId/itinerary', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    const trip = await prisma.trip.findUnique({
+      where: { id: tripId },
+      include: {
+        stops: {
+          orderBy: { position: 'asc' },
+          include: {
+            city: true,
+            activities: {
+              orderBy: [
+                { scheduledDate: 'asc' },
+                { position: 'asc' }
+              ],
+              include: {
+                activity: {
+                  select: { name: true, category: true, imageUrl: true, durationMin: true }
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+
+    return res.json({ trip });
+  } catch (err) {
+    console.error('Get itinerary error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ══════════════════════════════════════════════
+// EXPENSES & BUDGET
+// ══════════════════════════════════════════════
+
+/**
+ * @swagger
+ * /trips/{tripId}/expenses:
+ *   post:
+ *     summary: Add an expense to a trip (OWNER or EDITOR only)
+ *     tags: [Expenses]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [category, title, amount]
+ *             properties:
+ *               itineraryActivityId:
+ *                 type: string
+ *                 format: uuid
+ *               category:
+ *                 type: string
+ *               status:
+ *                 type: string
+ *                 enum: [ESTIMATED, PAID]
+ *               title:
+ *                 type: string
+ *               amount:
+ *                 type: number
+ *               currency:
+ *                 type: string
+ *               expenseDate:
+ *                 type: string
+ *                 format: date-time
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Expense added
+ *       400:
+ *         description: Missing fields
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Insufficient permissions
+ *       404:
+ *         description: Trip not found
+ */
+router.post('/:tripId/expenses', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+    const { itineraryActivityId, category, status, title, amount, currency, expenseDate, notes } = req.body;
+
+    if (!category || !title || amount === undefined) {
+      return res.status(400).json({ error: 'category, title, and amount are required' });
+    }
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (callerRole === 'VIEWER') {
+      return res.status(403).json({ error: 'Only owners and editors can add expenses' });
+    }
+
+    const expense = await prisma.expense.create({
+      data: {
+        tripId,
+        itineraryActivityId,
+        category,
+        status: status || 'ESTIMATED',
+        title,
+        amount,
+        currency: currency || 'USD',
+        expenseDate: expenseDate ? new Date(expenseDate) : null,
+        notes,
+      }
+    });
+
+    return res.status(201).json({ expense });
+  } catch (err) {
+    console.error('Add expense error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/expenses:
+ *   get:
+ *     summary: List all expenses for a trip
+ *     tags: [Expenses]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Array of expenses
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: Trip not found or not a member
+ */
+router.get('/:tripId/expenses', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    const expenses = await prisma.expense.findMany({
+      where: { tripId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        itineraryActivity: {
+          select: {
+            id: true,
+            activity: {
+              select: { name: true }
+            }
+          }
+        }
+      }
+    });
+
+    return res.json({ expenses });
+  } catch (err) {
+    console.error('List expenses error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/budget:
+ *   get:
+ *     summary: Get trip budget summary
+ *     tags: [Expenses]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Budget summary object
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: Trip not found or not a member
+ */
+router.get('/:tripId/budget', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    const trip = await prisma.trip.findUnique({
+      where: { id: tripId },
+      select: { budget: true }
+    });
+
+    const expenses = await prisma.expense.findMany({
+      where: { tripId },
+      include: {
+        itineraryActivity: {
+          include: {
+            stop: {
+              include: { city: true }
+            }
+          }
+        }
+      }
+    });
+
+    let total = 0;
+    const byCategoryMap = {};
+    const byStopMap = {};
+
+    for (const exp of expenses) {
+      total += exp.amount;
+
+      // Group by category
+      if (!byCategoryMap[exp.category]) {
+        byCategoryMap[exp.category] = 0;
+      }
+      byCategoryMap[exp.category] += exp.amount;
+
+      // Group by stop
+      if (exp.itineraryActivity?.stop) {
+        const stop = exp.itineraryActivity.stop;
+        const stopKey = stop.id;
+        if (!byStopMap[stopKey]) {
+          byStopMap[stopKey] = {
+            stopId: stop.id,
+            city: stop.city.name,
+            total: 0
+          };
+        }
+        byStopMap[stopKey].total += exp.amount;
+      }
+    }
+
+    const byCategory = Object.keys(byCategoryMap).map(cat => ({
+      category: cat,
+      total: byCategoryMap[cat]
+    }));
+
+    const byStop = Object.values(byStopMap);
+    
+    const overBudget = trip.budget !== null ? (total > trip.budget) : false;
+
+    return res.json({
+      tripBudget: trip.budget,
+      total,
+      byCategory,
+      byStop,
+      overBudget
+    });
+
+  } catch (err) {
+    console.error('Get budget error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 export default router;
