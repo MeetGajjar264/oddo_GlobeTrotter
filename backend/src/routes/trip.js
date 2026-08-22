@@ -1,0 +1,649 @@
+import { Router } from 'express';
+import prisma from '../lib/prisma.js';
+
+const router = Router();
+
+// ──────────────────────────────────────────────
+// Helper: get the caller's role for a trip
+// ──────────────────────────────────────────────
+async function getCallerRole(tripId, userId) {
+  const trip = await prisma.trip.findUnique({
+    where: { id: tripId },
+    select: { ownerId: true },
+  });
+  if (!trip) return null;
+  if (trip.ownerId === userId) return 'OWNER';
+
+  const member = await prisma.tripMember.findUnique({
+    where: { tripId_userId: { tripId, userId } },
+  });
+  return member ? member.role : null;
+}
+
+/**
+ * @swagger
+ * /trips:
+ *   post:
+ *     summary: Create a new trip
+ *     tags: [Trips]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [name, startDate, endDate]
+ *             properties:
+ *               name:
+ *                 type: string
+ *               description:
+ *                 type: string
+ *               coverPhoto:
+ *                 type: string
+ *               startDate:
+ *                 type: string
+ *                 format: date-time
+ *               endDate:
+ *                 type: string
+ *                 format: date-time
+ *               budget:
+ *                 type: number
+ *               currency:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Trip created successfully
+ *       400:
+ *         description: Missing required fields
+ *       401:
+ *         description: Not authenticated
+ */
+router.post('/', async (req, res) => {
+  try {
+    const { name, description, coverPhoto, startDate, endDate, budget, currency } = req.body;
+
+    if (!name || !startDate || !endDate) {
+      return res.status(400).json({ error: 'name, startDate, and endDate are required' });
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const trip = await tx.trip.create({
+        data: {
+          name,
+          description: description || null,
+          coverPhoto: coverPhoto || null,
+          startDate: new Date(startDate),
+          endDate: new Date(endDate),
+          budget: budget != null ? budget : null,
+          currency: currency || 'USD',
+          ownerId: req.userId,
+        },
+      });
+
+      await tx.tripMember.create({
+        data: {
+          tripId: trip.id,
+          userId: req.userId,
+          role: 'OWNER',
+        },
+      });
+
+      return trip;
+    });
+
+    return res.status(201).json({ trip: result, role: 'OWNER' });
+  } catch (err) {
+    console.error('Create trip error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips:
+ *   get:
+ *     summary: List all trips the caller owns or is a member of
+ *     tags: [Trips]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Array of trips with the caller's role
+ *       401:
+ *         description: Not authenticated
+ */
+router.get('/', async (req, res) => {
+  try {
+    const memberships = await prisma.tripMember.findMany({
+      where: { userId: req.userId },
+      include: {
+        trip: {
+          include: {
+            owner: {
+              select: { id: true, firstName: true, lastName: true, photoUrl: true },
+            },
+            _count: { select: { stops: true, members: true } },
+          },
+        },
+      },
+      orderBy: { trip: { startDate: 'desc' } },
+    });
+
+    const trips = memberships.map((m) => ({
+      ...m.trip,
+      role: m.role,
+    }));
+
+    return res.json({ trips });
+  } catch (err) {
+    console.error('List trips error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{id}:
+ *   get:
+ *     summary: Get a trip with full details (stops, members, segments)
+ *     tags: [Trips]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Trip with nested stops, members, and travel segments
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: Trip not found or caller is not a member
+ */
+router.get('/:id', async (req, res) => {
+  try {
+    const role = await getCallerRole(req.params.id, req.userId);
+    if (!role) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    const trip = await prisma.trip.findUnique({
+      where: { id: req.params.id },
+      include: {
+        stops: {
+          orderBy: { position: 'asc' },
+          include: {
+            city: true,
+            activities: {
+              include: { activity: true },
+              orderBy: { position: 'asc' },
+            },
+          },
+        },
+        members: {
+          include: {
+            user: {
+              select: { id: true, firstName: true, lastName: true, email: true, photoUrl: true },
+            },
+          },
+        },
+        travelSegments: {
+          orderBy: { departureAt: 'asc' },
+        },
+        expenses: true,
+      },
+    });
+
+    return res.json({ trip, role });
+  } catch (err) {
+    console.error('Get trip error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{id}:
+ *   put:
+ *     summary: Update a trip (OWNER or EDITOR only)
+ *     tags: [Trips]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *               description:
+ *                 type: string
+ *               coverPhoto:
+ *                 type: string
+ *               startDate:
+ *                 type: string
+ *                 format: date-time
+ *               endDate:
+ *                 type: string
+ *                 format: date-time
+ *               budget:
+ *                 type: number
+ *               currency:
+ *                 type: string
+ *               status:
+ *                 type: string
+ *                 enum: [DRAFT, UPCOMING, ONGOING, COMPLETED]
+ *               visibility:
+ *                 type: string
+ *                 enum: [PRIVATE, PUBLIC]
+ *     responses:
+ *       200:
+ *         description: Updated trip
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Insufficient permissions (VIEWER role)
+ *       404:
+ *         description: Trip not found or caller is not a member
+ */
+router.put('/:id', async (req, res) => {
+  try {
+    const role = await getCallerRole(req.params.id, req.userId);
+    if (!role) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (role === 'VIEWER') {
+      return res.status(403).json({ error: 'You do not have permission to edit this trip' });
+    }
+
+    const allowed = ['name', 'description', 'coverPhoto', 'startDate', 'endDate', 'budget', 'currency', 'status', 'visibility'];
+    const data = {};
+    for (const field of allowed) {
+      if (req.body[field] !== undefined) {
+        if (field === 'startDate' || field === 'endDate') {
+          data[field] = new Date(req.body[field]);
+        } else {
+          data[field] = req.body[field];
+        }
+      }
+    }
+
+    if (Object.keys(data).length === 0) {
+      return res.status(400).json({ error: 'No valid fields provided to update' });
+    }
+
+    const trip = await prisma.trip.update({
+      where: { id: req.params.id },
+      data,
+    });
+
+    return res.json({ trip, role });
+  } catch (err) {
+    console.error('Update trip error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{id}:
+ *   delete:
+ *     summary: Delete a trip (OWNER only)
+ *     tags: [Trips]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       204:
+ *         description: Trip deleted
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Only the owner can delete a trip
+ *       404:
+ *         description: Trip not found or caller is not a member
+ */
+router.delete('/:id', async (req, res) => {
+  try {
+    const role = await getCallerRole(req.params.id, req.userId);
+    if (!role) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (role !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the owner can delete this trip' });
+    }
+
+    await prisma.trip.delete({ where: { id: req.params.id } });
+
+    return res.status(204).send();
+  } catch (err) {
+    console.error('Delete trip error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ══════════════════════════════════════════════
+// TRIP MEMBERS
+// ══════════════════════════════════════════════
+
+/**
+ * @swagger
+ * /trips/{tripId}/members:
+ *   post:
+ *     summary: Add a member to a trip by email (OWNER only)
+ *     tags: [TripMembers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [email, role]
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               role:
+ *                 type: string
+ *                 enum: [EDITOR, VIEWER]
+ *     responses:
+ *       201:
+ *         description: Member added
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Only the owner can add members
+ *       404:
+ *         description: Trip or user not found
+ *       409:
+ *         description: User is already a member
+ */
+router.post('/:tripId/members', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+    const { email, role } = req.body;
+
+    if (!email || !role) {
+      return res.status(400).json({ error: 'email and role are required' });
+    }
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (callerRole !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the owner can add members' });
+    }
+
+    const userToAdd = await prisma.user.findUnique({ where: { email } });
+    if (!userToAdd) {
+      return res.status(404).json({ error: 'User with that email not found' });
+    }
+
+    const existing = await prisma.tripMember.findUnique({
+      where: { tripId_userId: { tripId, userId: userToAdd.id } },
+    });
+    if (existing) {
+      return res.status(409).json({ error: 'User is already a member of this trip' });
+    }
+
+    const member = await prisma.tripMember.create({
+      data: {
+        tripId,
+        userId: userToAdd.id,
+        role,
+      },
+      include: {
+        user: {
+          select: { id: true, firstName: true, lastName: true, email: true, photoUrl: true },
+        },
+      },
+    });
+
+    return res.status(201).json({ member });
+  } catch (err) {
+    console.error('Add member error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/members:
+ *   get:
+ *     summary: List all members of a trip
+ *     tags: [TripMembers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Array of trip members with user info
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: Trip not found or caller is not a member
+ */
+router.get('/:tripId/members', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    const members = await prisma.tripMember.findMany({
+      where: { tripId },
+      include: {
+        user: {
+          select: { id: true, firstName: true, lastName: true, email: true, photoUrl: true },
+        },
+      },
+    });
+
+    return res.json({ members });
+  } catch (err) {
+    console.error('List members error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/members/{userId}:
+ *   put:
+ *     summary: Update a member's role (OWNER only)
+ *     tags: [TripMembers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [role]
+ *             properties:
+ *               role:
+ *                 type: string
+ *                 enum: [OWNER, EDITOR, VIEWER]
+ *     responses:
+ *       200:
+ *         description: Member role updated
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Only the owner can change roles
+ *       404:
+ *         description: Trip or member not found
+ */
+router.put('/:tripId/members/:userId', async (req, res) => {
+  try {
+    const { tripId, userId } = req.params;
+    const { role } = req.body;
+
+    if (!role) {
+      return res.status(400).json({ error: 'role is required' });
+    }
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (callerRole !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the owner can change member roles' });
+    }
+
+    const member = await prisma.tripMember.findUnique({
+      where: { tripId_userId: { tripId, userId } },
+    });
+    if (!member) {
+      return res.status(404).json({ error: 'Member not found' });
+    }
+
+    const updated = await prisma.tripMember.update({
+      where: { tripId_userId: { tripId, userId } },
+      data: { role },
+      include: {
+        user: {
+          select: { id: true, firstName: true, lastName: true, email: true, photoUrl: true },
+        },
+      },
+    });
+
+    return res.json({ member: updated });
+  } catch (err) {
+    console.error('Update member role error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/members/{userId}:
+ *   delete:
+ *     summary: Remove a member from a trip (OWNER can remove anyone; members can remove themselves)
+ *     tags: [TripMembers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       204:
+ *         description: Member removed
+ *       400:
+ *         description: Cannot remove the only owner
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Not allowed to remove this member
+ *       404:
+ *         description: Trip or member not found
+ */
+router.delete('/:tripId/members/:userId', async (req, res) => {
+  try {
+    const { tripId, userId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    // Only OWNER can remove others; any member can remove themselves
+    const isSelf = req.userId === userId;
+    if (!isSelf && callerRole !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the owner can remove other members' });
+    }
+
+    const memberToRemove = await prisma.tripMember.findUnique({
+      where: { tripId_userId: { tripId, userId } },
+    });
+    if (!memberToRemove) {
+      return res.status(404).json({ error: 'Member not found' });
+    }
+
+    // Prevent the only OWNER from leaving
+    if (memberToRemove.role === 'OWNER') {
+      const ownerCount = await prisma.tripMember.count({
+        where: { tripId, role: 'OWNER' },
+      });
+      if (ownerCount <= 1) {
+        return res.status(400).json({
+          error: 'Cannot remove the only owner. Transfer ownership first.',
+        });
+      }
+    }
+
+    await prisma.tripMember.delete({
+      where: { tripId_userId: { tripId, userId } },
+    });
+
+    return res.status(204).send();
+  } catch (err) {
+    console.error('Remove member error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+export default router;
