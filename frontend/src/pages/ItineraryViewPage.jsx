@@ -1,0 +1,26 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import ActivityTimelineRow from '../components/itinerary/ActivityTimelineRow'
+import { loadItineraryView, normalizeDays } from '../controllers/itineraryViewController'
+
+const demoDays = [{ name: 'Day 1', activities: [{ activity: { name: 'Explore the city', category: 'SIGHTSEEING' }, estimatedCost: 0 }, { activity: { name: 'Local food experience', category: 'FOOD' }, estimatedCost: 35 }, { activity: { name: 'Sunset walk', category: 'OUTDOORS' }, estimatedCost: 0 }] }, { name: 'Day 2', activities: [{ activity: { name: 'Morning discovery', category: 'SIGHTSEEING' }, estimatedCost: 20 }, { activity: { name: 'Free afternoon', category: 'LEISURE' }, estimatedCost: 0 }, { activity: { name: 'Dinner reservation', category: 'FOOD' }, estimatedCost: 45 }] }]
+
+const getActivities = (day) => day.activities || day.itineraryActivities || day.items || []
+const getDayName = (day, index) => day.name || day.label || day.date || `Day ${index + 1}`
+
+function ItineraryViewPage() {
+  const { tripId } = useParams()
+  const [days, setDays] = useState(demoDays)
+  const [budget, setBudget] = useState(null)
+  const [search, setSearch] = useState('')
+  const [sort, setSort] = useState('Day')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => { loadItineraryView(tripId).then(({ itinerary: loadedItinerary, budget: loadedBudget }) => { const loadedDays = normalizeDays(loadedItinerary); if (loadedDays.length) setDays(loadedDays); setBudget(loadedBudget) }).catch(() => {}).finally(() => setLoading(false)) }, [tripId])
+  const filteredDays = useMemo(() => days.map((day, index) => ({ day, index, activities: getActivities(day).filter((item) => `${item.activity?.name || item.name || ''} ${item.activity?.category || item.category || ''}`.toLowerCase().includes(search.toLowerCase())) })).filter(({ activities }) => activities.length || !search), [days, search])
+  const total = budget?.total ?? days.flatMap(getActivities).reduce((sum, item) => sum + Number(item.estimatedCost || item.expense?.amount || 0), 0)
+
+  return <main className="min-h-screen bg-paper text-ink"><header className="mx-auto flex max-w-[1440px] items-center justify-between border-b border-mist px-6 py-5 md:px-10"><Link className="font-serif text-xl font-bold tracking-tight no-underline" to="/home">Globe<span className="text-coral">Trotter</span></Link><div className="flex items-center gap-5"><Link className="text-xs font-bold text-sage no-underline" to={`/trips/${tripId}/itinerary`}>Edit itinerary</Link><Link className="text-xs font-bold text-sage no-underline" to="/trips">My trips</Link></div></header><section className="mx-auto max-w-[1100px] px-6 pb-16 pt-10 md:px-10 md:pt-14"><div className="mb-7 border-b border-mist pb-6"><p className="mb-3 text-[11px] font-bold uppercase tracking-[2.4px] text-coral">Your journey</p><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="font-serif text-4xl md:text-5xl">Itinerary for a <em>selected place.</em></h1><p className="mt-3 text-sm text-muted">Your days, activities, and expected expenses at a glance.</p></div><div className="border border-mist bg-white px-4 py-3 text-right"><span className="block text-[10px] font-bold uppercase tracking-[1.5px] text-sage">Total expense</span><strong className="font-serif text-xl">{budget?.currency || 'USD'} {total.toLocaleString()}</strong>{budget?.overBudget && <span className="block text-xs font-bold text-[#BD4834]">Over budget</span>}</div></div></div><div className="mb-7 flex flex-col gap-3 border-b border-mist pb-4 sm:flex-row"><label className="flex-1"><span className="sr-only">Search itinerary</span><input className="border border-mist bg-white px-3 py-2 font-sans text-xs" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search itinerary..." /></label><button className="border border-mist px-4 py-2 text-xs font-bold text-ink">Group by</button><button className="border border-mist px-4 py-2 text-xs font-bold text-ink">Filter</button><select className="border border-mist bg-white px-3 py-2 text-xs font-bold text-ink" value={sort} onChange={(event) => setSort(event.target.value)}><option>Day</option><option>Activity</option></select></div><div className="mb-4 grid grid-cols-[1fr_105px] gap-3 pl-8 text-[11px] font-bold uppercase tracking-[1.8px] text-sage sm:grid-cols-[1fr_130px] sm:gap-4 sm:pl-10"><span>Physical activity</span><span className="text-center">Expense</span></div>{loading ? <p className="border border-dashed border-mist px-6 py-12 text-center text-sm text-muted">Loading your itinerary...</p> : <div className="space-y-8">{filteredDays.map(({ day, index, activities }) => <section key={`${getDayName(day, index)}-${index}`}><h2 className="mb-4 inline-block border border-ink px-3 py-2 font-serif text-lg">{getDayName(day, index)}</h2><div className="space-y-3">{activities.map((activity, activityIndex) => <ActivityTimelineRow key={`${index}-${activityIndex}`} activity={activity} />)}</div></section>)}{!filteredDays.length && <div className="border border-dashed border-mist px-6 py-12 text-center text-sm text-muted">No itinerary activities match your search.</div>}</div>}</section></main>
+}
+
+export default ItineraryViewPage

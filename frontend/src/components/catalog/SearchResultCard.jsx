@@ -1,0 +1,6 @@
+function SearchResultCard({ item, type }) {
+  const image = item.imageUrl || 'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=900&q=80'
+  return <article className="group grid min-h-[145px] grid-cols-[120px_1fr] gap-5 border border-mist bg-white p-3 text-left transition hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(24,35,42,.08)] sm:grid-cols-[190px_1fr] sm:p-4"><div className="bg-sage-light bg-cover bg-center" style={{ backgroundImage: `url(${image})` }} /><div className="flex min-w-0 flex-col justify-center"><div className="mb-2 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-[1.4px] text-coral"><span>{type === 'activities' ? item.category || 'Activity' : item.region || 'Destination'}</span>{item.popularity && <span className="text-sage">Popular {item.popularity}</span>}</div><h2 className="font-serif text-xl text-ink sm:text-2xl">{item.name}</h2><p className="mt-1 text-xs text-sage">{type === 'activities' ? `${item.durationMin || 'Flexible'} min · ${item.estimatedCost || 0} ${item.currency || 'USD'}` : `${item.country || 'Explore'}${item.costIndex ? ` · Cost index ${item.costIndex}` : ''}`}</p><p className="mt-2 line-clamp-2 text-sm text-muted">{item.description || 'A place worth making time for.'}</p></div></article>
+}
+
+export default SearchResultCard
