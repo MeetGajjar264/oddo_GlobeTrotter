@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import prisma from '../lib/prisma.js';
 import { getCallerRole } from '../lib/authUtils.js';
 
@@ -1241,6 +1242,187 @@ router.get('/:tripId/budget', async (req, res) => {
 
   } catch (err) {
     console.error('Get budget error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ══════════════════════════════════════════════
+// TRIP SHARE
+// ══════════════════════════════════════════════
+
+/**
+ * @swagger
+ * /trips/{tripId}/share:
+ *   post:
+ *     summary: Generate or reactivate a shareable link for a trip (OWNER only)
+ *     tags: [TripShare]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       201:
+ *         description: TripShare generated or reactivated
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Only the owner can share the trip
+ *       404:
+ *         description: Trip not found
+ */
+router.post('/:tripId/share', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (callerRole !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the owner can share this trip' });
+    }
+
+    const existingShare = await prisma.tripShare.findUnique({
+      where: { tripId }
+    });
+
+    let tripShare;
+
+    await prisma.$transaction(async (tx) => {
+      // Set trip visibility to PUBLIC
+      await tx.trip.update({
+        where: { id: tripId },
+        data: { visibility: 'PUBLIC' }
+      });
+
+      if (existingShare) {
+        tripShare = await tx.tripShare.update({
+          where: { tripId },
+          data: { isActive: true }
+        });
+      } else {
+        const token = crypto.randomBytes(16).toString('hex');
+        tripShare = await tx.tripShare.create({
+          data: {
+            tripId,
+            token,
+            isActive: true,
+          }
+        });
+      }
+    });
+
+    return res.status(201).json(tripShare);
+  } catch (err) {
+    console.error('Share trip error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/share:
+ *   get:
+ *     summary: Get the TripShare info for a trip
+ *     tags: [TripShare]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: TripShare details
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: TripShare not found or caller not a member
+ */
+router.get('/:tripId/share', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    const tripShare = await prisma.tripShare.findUnique({
+      where: { tripId }
+    });
+
+    if (!tripShare) {
+      return res.status(404).json({ error: 'No share found for this trip' });
+    }
+
+    return res.json(tripShare);
+  } catch (err) {
+    console.error('Get TripShare error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * @swagger
+ * /trips/{tripId}/share:
+ *   delete:
+ *     summary: Revoke sharing for a trip (OWNER only)
+ *     tags: [TripShare]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: tripId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       204:
+ *         description: Sharing revoked
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Only the owner can revoke sharing
+ *       404:
+ *         description: Trip not found
+ */
+router.delete('/:tripId/share', async (req, res) => {
+  try {
+    const { tripId } = req.params;
+
+    const callerRole = await getCallerRole(tripId, req.userId);
+    if (!callerRole) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
+    if (callerRole !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the owner can revoke sharing' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.trip.update({
+        where: { id: tripId },
+        data: { visibility: 'PRIVATE' }
+      });
+
+      await tx.tripShare.update({
+        where: { tripId },
+        data: { isActive: false }
+      });
+    });
+
+    return res.status(204).send();
+  } catch (err) {
+    console.error('Revoke TripShare error:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
 });

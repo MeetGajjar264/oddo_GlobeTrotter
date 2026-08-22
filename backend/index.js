@@ -13,6 +13,8 @@ import stopRoutes from './src/routes/stop.js';
 import segmentRoutes from './src/routes/segment.js';
 import itineraryActivityRoutes from './src/routes/itineraryActivity.js';
 import expenseRoutes from './src/routes/expense.js';
+import publicRoutes from './src/routes/public.js';
+import communityRoutes from './src/routes/community.js';
 import authMiddleware from './src/middleware/authMiddleware.js';
 
 const app = express();
@@ -44,6 +46,8 @@ app.use('/api/itinerary-activities', authMiddleware, itineraryActivityRoutes);
 app.use('/api/expenses', authMiddleware, expenseRoutes);
 app.use('/api/cities', cityRoutes);
 app.use('/api/activities', activityRoutes);
+app.use('/api/public', publicRoutes);
+app.use('/api/community', communityRoutes);
 
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
