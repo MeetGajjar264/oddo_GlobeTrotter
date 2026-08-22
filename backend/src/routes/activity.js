@@ -1,5 +1,7 @@
 import { Router } from 'express';
-import prisma from '../lib/prisma.js';
+import validate from '../middleware/validate.js';
+import { listActivities, getActivity, createActivity } from '../controllers/activityController.js';
+import { listActivitiesSchema, createActivitySchema } from '../validators/activity.validator.js';
 
 const router = Router();
 
@@ -25,29 +27,7 @@ const router = Router();
  *       200:
  *         description: Array of activities ordered by popularity
  */
-router.get('/', async (req, res) => {
-  try {
-    const { cityId, category } = req.query;
-    
-    const where = {};
-    if (cityId) {
-      where.cityId = cityId;
-    }
-    if (category) {
-      where.category = category;
-    }
-
-    const activities = await prisma.activity.findMany({
-      where,
-      orderBy: { popularity: 'desc' },
-    });
-
-    return res.json({ activities });
-  } catch (err) {
-    console.error('List activities error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
+router.get('/', validate(listActivitiesSchema), listActivities);
 
 /**
  * @swagger
@@ -68,25 +48,7 @@ router.get('/', async (req, res) => {
  *       404:
  *         description: Activity not found
  */
-router.get('/:id', async (req, res) => {
-  try {
-    const activity = await prisma.activity.findUnique({
-      where: { id: req.params.id },
-      include: {
-        city: true,
-      },
-    });
-
-    if (!activity) {
-      return res.status(404).json({ error: 'Activity not found' });
-    }
-
-    return res.json({ activity });
-  } catch (err) {
-    console.error('Get activity error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
+router.get('/:id', getActivity);
 
 /**
  * @swagger
@@ -125,32 +87,6 @@ router.get('/:id', async (req, res) => {
  *       400:
  *         description: Missing required fields
  */
-router.post('/', async (req, res) => {
-  try {
-    const { cityId, name, description, category, durationMin, estimatedCost, currency, imageUrl } = req.body;
-
-    if (!cityId || !name || !category) {
-      return res.status(400).json({ error: 'cityId, name, and category are required' });
-    }
-
-    const activity = await prisma.activity.create({
-      data: {
-        cityId,
-        name,
-        description,
-        category,
-        durationMin,
-        estimatedCost,
-        currency,
-        imageUrl,
-      },
-    });
-
-    return res.status(201).json({ activity });
-  } catch (err) {
-    console.error('Create activity error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
+router.post('/', validate(createActivitySchema), createActivity);
 
 export default router;

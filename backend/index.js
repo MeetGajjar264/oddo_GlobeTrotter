@@ -16,6 +16,7 @@ import expenseRoutes from './src/routes/expense.js';
 import publicRoutes from './src/routes/public.js';
 import communityRoutes from './src/routes/community.js';
 import authMiddleware from './src/middleware/authMiddleware.js';
+import errorHandler from './src/middleware/errorHandler.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -53,6 +54,8 @@ app.use('/api/cities', cityRoutes);
 app.use('/api/activities', activityRoutes);
 app.use('/api/public', publicRoutes);
 app.use('/api/community', communityRoutes);
+
+app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
