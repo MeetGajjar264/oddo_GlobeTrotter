@@ -158,4 +158,34 @@ router.delete('/me', async (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /users/me/saved-cities:
+ *   get:
+ *     summary: Get all cities saved by the current user
+ *     tags: [SavedCities]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Array of saved cities
+ *       401:
+ *         description: Not authenticated
+ */
+router.get('/me/saved-cities', async (req, res) => {
+  try {
+    const savedCities = await prisma.savedCity.findMany({
+      where: { userId: req.userId },
+      include: {
+        city: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return res.json({ savedCities });
+  } catch (err) {
+    console.error('Get saved cities error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 export default router;

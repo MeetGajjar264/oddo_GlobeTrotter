@@ -7,6 +7,8 @@ import swaggerSpec from './src/config/swagger.js';
 import authRoutes from './src/routes/auth.js';
 import userRoutes from './src/routes/user.js';
 import tripRoutes from './src/routes/trip.js';
+import cityRoutes from './src/routes/city.js';
+import activityRoutes from './src/routes/activity.js';
 import authMiddleware from './src/middleware/authMiddleware.js';
 
 const app = express();
@@ -32,6 +34,8 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', authMiddleware, userRoutes);
 app.use('/api/trips', authMiddleware, tripRoutes);
+app.use('/api/cities', cityRoutes);
+app.use('/api/activities', activityRoutes);
 
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
